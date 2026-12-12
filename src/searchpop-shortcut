@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# searchpop-shortcut: bind (or unbind) Super+Space to SearchPop.
+# Supports Cinnamon, GNOME, XFCE and MATE. Other desktops get printed instructions.
+# Usage: searchpop-shortcut install|remove|--once
+set -u
+
+ACTION="${1:-install}"
+# --once: used by the login autostart entry of the .deb; sets the shortcut a single time.
+MARKER="${XDG_CONFIG_HOME:-$HOME/.config}/searchpop/shortcut-done"
+if [ "$ACTION" = --once ]; then
+  [ -e "$MARKER" ] && exit 0
+  ACTION=install
+  mkdir -p "$(dirname "$MARKER")" && touch "$MARKER"
+fi
+KEY_HUMAN="Super+Space"
+CMD="$(command -v searchpop 2>/dev/null || echo "$(dirname "$(readlink -f "$0")")/searchpop")"
+DESKTOP="$(echo "${XDG_CURRENT_DESKTOP:-}" | tr '[:upper:]' '[:lower:]')"
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# Append/remove one entry in a gsettings string-array value.
+list_add() { python3 -c 'import ast,sys; l=ast.literal_eval(sys.argv[1].replace("@as ","")); x=sys.argv[2]; print(str(l if x in l else l+[x]))' "$1" "$2"; }
+list_del() { python3 -c 'import ast,sys; l=ast.literal_eval(sys.argv[1].replace("@as ","")); print(str([i for i in l if i!=sys.argv[2]]))' "$1" "$2"; }
+
+cinnamon() {
+  local base=/org/cinnamon/desktop/keybindings/custom-keybindings/searchpop
+  local cur; cur="$(gsettings get org.cinnamon.desktop.keybindings custom-list)"
+  if [ "$ACTION" = install ]; then
+    dconf write "$base/name" "'SearchPop'"
+    dconf write "$base/command" "'$CMD'"
+    dconf write "$base/binding" "['<Super>space']"
+    gsettings set org.cinnamon.desktop.keybindings custom-list "$(list_add "$cur" searchpop)"
+  else
+    gsettings set org.cinnamon.desktop.keybindings custom-list "$(list_del "$cur" searchpop)"
+    dconf reset -f "$base/"
+  fi
+}
+
+gnome() {
+  local schema=org.gnome.settings-daemon.plugins.media-keys
+  local path=/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/searchpop/
+  local cur; cur="$(gsettings get $schema custom-keybindings)"
+  if [ "$ACTION" = install ]; then
+    # GNOME uses Super+Space to switch keyboard layouts; drop only that key from the list.
+    local sw; sw="$(gsettings get org.gnome.desktop.wm.keybindings switch-input-source 2>/dev/null)"
+    if echo "$sw" | grep -q "<Super>space"; then
+      gsettings set org.gnome.desktop.wm.keybindings switch-input-source "$(list_del "$sw" "<Super>space")"
+      echo "Note: keyboard layout switching moved off Super+Space (Shift+Super+Space still works)."
+    fi
+    gsettings set "$schema.custom-keybinding:$path" name "SearchPop"
+    gsettings set "$schema.custom-keybinding:$path" command "$CMD"
+    gsettings set "$schema.custom-keybinding:$path" binding "<Super>space"
+    gsettings set $schema custom-keybindings "$(list_add "$cur" "$path")"
+  else
+    gsettings set $schema custom-keybindings "$(list_del "$cur" "$path")"
+    gsettings reset-recursively "$schema.custom-keybinding:$path" 2>/dev/null
+    gsettings reset org.gnome.desktop.wm.keybindings switch-input-source 2>/dev/null
+  fi
+}
+
+xfce() {
+  local prop="/commands/custom/<Super>space"
+  if [ "$ACTION" = install ]; then
+    xfconf-query -c xfce4-keyboard-shortcuts -p "$prop" -n -t string -s "$CMD"
+  else
+    xfconf-query -c xfce4-keyboard-shortcuts -p "$prop" -r 2>/dev/null
+  fi
+}
+
+mate() {
+  local schema=org.mate.control-center.keybinding
+  local path=/org/mate/desktop/keybindings/searchpop/
+  if [ "$ACTION" = install ]; then
+    gsettings set "$schema:$path" name "SearchPop"
+    gsettings set "$schema:$path" action "$CMD"
+    gsettings set "$schema:$path" binding "<Mod4>space"
+  else
+    gsettings reset-recursively "$schema:$path" 2>/dev/null
+  fi
+}
+
+case "$ACTION" in install|remove) ;; *) echo "usage: $0 install|remove" >&2; exit 2;; esac
+
+# IBus (input methods) grabs Super+Space by default and would swallow the shortcut.
+ibus_free() {
+  local k=org.freedesktop.ibus.general.hotkey
+  gsettings list-keys $k >/dev/null 2>&1 || return 0
+  if [ "$ACTION" = install ] && gsettings get $k triggers | grep -q "'<Super>space'"; then
+    gsettings set $k triggers "['<Super><Shift>space']"
+    echo "Note: IBus input-method switching moved from Super+Space to Super+Shift+Space."
+    pgrep -x ibus-daemon >/dev/null && { ibus restart >/dev/null 2>&1; sleep 2; }
+  elif [ "$ACTION" = remove ] && gsettings get $k triggers | grep -q "'<Super><Shift>space'"; then
+    gsettings reset $k triggers
+  fi
+}
+ibus_free
+
+case "$DESKTOP" in
+  *cinnamon*) have dconf && cinnamon ;;
+  *gnome*|*unity*|*budgie*|*pop*) gnome ;;
+  *xfce*) have xfconf-query && xfce ;;
+  *mate*) mate ;;
+  *)
+    if [ "$ACTION" = install ]; then
+      echo "Could not set the shortcut automatically on this desktop (${XDG_CURRENT_DESKTOP:-unknown})."
+      echo "Add a custom keyboard shortcut yourself: $KEY_HUMAN  ->  $CMD"
+    fi
+    exit 0 ;;
+esac
+[ "$ACTION" = install ] && echo "Shortcut set: $KEY_HUMAN -> $CMD" || echo "Shortcut removed."

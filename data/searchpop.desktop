@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=SearchPop
+GenericName=Quick Search
+Comment=Search apps, files and the web (Super+Space)
+Exec=searchpop
+Icon=system-search
+Terminal=false
+Categories=Utility;
+Keywords=search;launcher;find;spotlight;files;apps;

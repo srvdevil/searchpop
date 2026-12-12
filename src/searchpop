@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# SearchPop: Mac-style quick search for Linux (Super+Space).
+# Finds apps, recent files and folders as you type; Enter on anything else searches
+# all your files, does maths, or searches the web. Press Super+Space again to close.
+VERSION=1.0.0
+case "${1:-}" in
+  --version) echo "searchpop $VERSION"; exit 0 ;;
+  -h|--help) sed -n '2,4p' "$0" | sed 's/^# //'; echo "Usage: searchpop [--version]"; exit 0 ;;
+  "") ;;
+  *) echo "searchpop: unknown option '$1' (try --help)" >&2; exit 2 ;;
+esac
+
+if [ "${XDG_SESSION_TYPE:-x11}" = wayland ]; then
+  notify-send -a SearchPop "SearchPop" "SearchPop needs an X11 session (Wayland is not supported yet)." 2>/dev/null
+  exit 1
+fi
+
+# A second press closes the open search box.
+if pkill -u "$(id -u)" -f "^rofi -show searchpop " 2>/dev/null; then exit 0; fi
+
+case "${LC_ALL:-${LANG:-}}" in *[Uu][Tt][Ff]*) ;; *) export LC_ALL=C.UTF-8 ;; esac
+MODE="$(dirname "$(readlink -f "$0")")/searchpop-mode"
+
+exec rofi -show searchpop -modi "searchpop:$MODE" \
+  -show-icons -i -matching fuzzy -sort -sorting-method fzf \
+  -monitor -1 -location 2 -yoffset 160 \
+  -kb-cancel "Escape,Super+space" \
+  -theme-str '
+* { font: "Inter 12, Noto Sans 12, Sans 12"; bg: #1c1c1e; fg: #f2f2f7; dim: #8e8e93; sel: #3d8bff; }
+window { width: 680px; border-radius: 26px; border: 1px; border-color: #ffffff1c;
+         background-color: @bg; padding: 14px; }
+mainbox { background-color: transparent; spacing: 10px; children: [inputbar, message, listview]; }
+inputbar { background-color: #ffffff12; border-radius: 18px; padding: 12px 16px;
+           children: [icon-search, entry]; spacing: 12px; }
+icon-search { expand: false; filename: "system-search"; size: 22px; background-color: transparent; }
+entry { text-color: @fg; background-color: transparent; font: "Inter 15, Noto Sans 15, Sans 15";
+        placeholder: "Search apps, files and the web"; placeholder-color: @dim; vertical-align: 0.5; }
+message { background-color: transparent; border: 0; padding: 0 6px; }
+textbox { text-color: @dim; background-color: transparent; }
+listview { lines: 8; fixed-height: false; scrollbar: false; spacing: 2px;
+           background-color: transparent; }
+element { padding: 9px 12px; border-radius: 14px; spacing: 12px;
+          background-color: transparent; text-color: @fg; }
+element normal.normal, element alternate.normal, element normal.active,
+element alternate.active { background-color: transparent; text-color: @fg; }
+element selected.normal, element selected.active { background-color: @sel; text-color: #ffffff; }
+element-icon { size: 30px; background-color: transparent; }
+element-text { background-color: transparent; text-color: inherit; vertical-align: 0.5; }
+'

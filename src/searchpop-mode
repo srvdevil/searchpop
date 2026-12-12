@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""SearchPop: rofi script mode behind `searchpop` (Super+Space).
+
+Lists apps, recent files and home folders. Typing filters them; pressing Enter on
+text that matches nothing searches all your files (plocate), does maths, and
+offers a web search.
+"""
+import ast
+import operator
+import os
+import subprocess
+import sys
+import urllib.parse
+from xml.etree import ElementTree
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+HOME = os.path.expanduser("~")
+DATA_HOME = os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local/share")
+# Web search URL; the query is appended. Override with SEARCHPOP_WEB_URL.
+WEB = os.environ.get("SEARCHPOP_WEB_URL", "https://duckduckgo.com/?q=")
+
+
+def row(text, info, icon=None, meta=""):
+    s = f"{text}\0info\x1f{info}"
+    if icon:
+        s += f"\x1ficon\x1f{icon}"
+    if meta:
+        s += f"\x1fmeta\x1f{meta}"
+    print(s)
+
+
+def file_icon(path):
+    if os.path.isdir(path):
+        return "folder"
+    ctype, _ = Gio.content_type_guess(path, None)
+    names = Gio.content_type_get_icon(ctype).get_names() if ctype else []
+    return names[0] if names else "text-x-generic"
+
+
+def pretty(path):
+    return path.replace(HOME, "~", 1)
+
+
+def launch(cmd):
+    subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+# ---------- listings ----------
+
+def apps():
+    seen = set()
+    for a in sorted(Gio.AppInfo.get_all(), key=lambda a: a.get_display_name().lower()):
+        if not a.should_show() or a.get_display_name() in seen:
+            continue
+        seen.add(a.get_display_name())
+        icon = a.get_icon()
+        icon_name = icon.to_string() if icon else "application-x-executable"
+        desc = a.get_description() or ""
+        row(a.get_display_name(), "app:" + (a.get_id() or ""), icon_name,
+            meta=f"{a.get_executable() or ''} {desc} app")
+
+
+def recent_files(limit=40):
+    """Recently used files as (path, icon). No disk access per file, so files on slow
+    network shares do not delay the popup; the icon comes from the stored MIME type."""
+    path = os.path.join(DATA_HOME, "recently-used.xbel")
+    try:
+        root = ElementTree.parse(path).getroot()
+    except (OSError, ElementTree.ParseError):
+        return []
+    mime_tag = "{http://www.freedesktop.org/standards/shared-mime-info}mime-type"
+    items = []
+    for b in root.findall("bookmark"):
+        href = b.get("href", "")
+        if not href.startswith("file://"):
+            continue
+        m = b.find(".//" + mime_tag)
+        mime = m.get("type") if m is not None else ""
+        names = Gio.content_type_get_icon(mime).get_names() if mime else []
+        items.append((b.get("visited") or b.get("modified") or "",
+                      urllib.parse.unquote(href[7:]), names[0] if names else "text-x-generic"))
+    items.sort(reverse=True)
+    out, seen = [], set()
+    for _, p, icon in items:
+        if p not in seen:
+            seen.add(p)
+            out.append((p, icon))
+    return out[:limit]
+
+
+def home_folders():
+    out = []
+    special = [GLib.get_user_special_dir(d) for d in (
+        GLib.UserDirectory.DIRECTORY_DOCUMENTS, GLib.UserDirectory.DIRECTORY_DOWNLOAD,
+        GLib.UserDirectory.DIRECTORY_PICTURES, GLib.UserDirectory.DIRECTORY_VIDEOS,
+        GLib.UserDirectory.DIRECTORY_MUSIC, GLib.UserDirectory.DIRECTORY_DESKTOP)]
+    bases = [HOME] + [d for d in dict.fromkeys(special) if d and d != HOME]
+    for base in bases:
+        try:
+            for name in sorted(os.listdir(base)):
+                p = os.path.join(base, name)
+                if not name.startswith(".") and os.path.isdir(p):
+                    out.append(p)
+        except OSError:
+            pass
+    return out
+
+
+def initial():
+    print("\0prompt\x1f")
+    print("\0markup-rows\x1ffalse")
+    apps()
+    for p, icon in recent_files():
+        row(os.path.basename(p), "file:" + p, icon, meta=pretty(p) + " recent file")
+    for p in home_folders():
+        row(os.path.basename(p) + "  ·  " + pretty(os.path.dirname(p)), "file:" + p, "folder",
+            meta=pretty(p) + " folder")
+
+
+# ---------- typed text (Enter on something with no match) ----------
+
+OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+       ast.Div: operator.truediv, ast.Pow: operator.pow, ast.Mod: operator.mod,
+       ast.USub: operator.neg, ast.UAdd: operator.pos, ast.FloorDiv: operator.floordiv}
+
+
+def calc(expr):
+    """Safe arithmetic only (numbers and + - * / // % ** and brackets)."""
+    expr = expr.replace("^", "**").replace("x", "*").replace("×", "*").replace(",", "")
+
+    def ev(n):
+        if isinstance(n, ast.Expression):
+            return ev(n.body)
+        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)):
+            return n.value
+        if isinstance(n, ast.BinOp) and type(n.op) in OPS:
+            if isinstance(n.op, ast.Pow) and abs(ev(n.right)) > 100:
+                raise ValueError("exponent too large")
+            return OPS[type(n.op)](ev(n.left), ev(n.right))
+        if isinstance(n, ast.UnaryOp) and type(n.op) in OPS:
+            return OPS[type(n.op)](ev(n.operand))
+        raise ValueError("not arithmetic")
+
+    try:
+        v = ev(ast.parse(expr.strip(), mode="eval"))
+    except (ValueError, SyntaxError, ZeroDivisionError, TypeError, OverflowError):
+        return None
+    if isinstance(v, float):
+        v = int(v) if v.is_integer() else round(v, 10)
+    return str(v)
+
+
+def find_files(q):
+    """File names containing q: plocate/locate index if present, else a bounded scan."""
+    for tool in ("plocate", "locate"):
+        try:
+            return subprocess.run([tool, "-i", "-l", "300", "--basename", q], capture_output=True,
+                                  text=True, timeout=3).stdout.splitlines()
+        except FileNotFoundError:
+            continue
+        except subprocess.TimeoutExpired:
+            return []
+    try:
+        return subprocess.run(["find", HOME, "-maxdepth", "6", "-not", "-path", "*/.*",
+                               "-iname", f"*{q}*"], capture_output=True, text=True,
+                              timeout=3).stdout.splitlines()[:300]
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+
+
+def search(q):
+    print("\0prompt\x1f")
+    print(f"\0message\x1fResults for “{q}”")
+    result = calc(q)
+    if result is not None and any(c.isdigit() for c in q):
+        row(f"= {result}", "copy:" + result, "accessories-calculator",
+            meta="Enter copies the answer")
+    found = find_files(q)
+    found = [p for p in found if p.startswith(HOME + "/") and "/." not in p[len(HOME):]][:30]
+    for p in found:
+        row(os.path.basename(p) + "  ·  " + pretty(os.path.dirname(p)), "file:" + p, file_icon(p))
+    row(f"Search the web for “{q}”", "web:" + q, "web-browser")
+
+
+# ---------- actions ----------
+
+def act(info):
+    kind, _, val = info.partition(":")
+    if kind == "app":
+        a = Gio.DesktopAppInfo.new(val)
+        if a and GLib.find_program_in_path("gtk-launch"):
+            launch(["gtk-launch", val])
+        elif a and a.get_filename():
+            launch(["gio", "launch", a.get_filename()])
+    elif kind == "file":
+        launch(["xdg-open", val])
+    elif kind == "web":
+        launch(["xdg-open", WEB + urllib.parse.quote_plus(val)])
+    elif kind == "copy":
+        p = subprocess.Popen(["xclip", "-selection", "clipboard"], stdin=subprocess.PIPE,
+                             start_new_session=True)
+        p.communicate(val.encode())
+
+
+def main():
+    retv = os.environ.get("ROFI_RETV", "0")
+    if retv == "0":
+        initial()
+    elif retv == "1":           # picked a row
+        act(os.environ.get("ROFI_INFO", ""))
+    elif retv == "2" and len(sys.argv) > 1 and sys.argv[1].strip():  # typed text + Enter
+        search(sys.argv[1].strip())
+
+
+if __name__ == "__main__":
+    main()

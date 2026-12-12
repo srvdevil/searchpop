@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=SearchPop shortcut setup
+Comment=Binds Super+Space to SearchPop the first time you log in
+Exec=searchpop-shortcut --once
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
