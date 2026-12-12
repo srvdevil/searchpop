@@ -28,7 +28,7 @@ Made to go with [PastePop](https://github.com/srvdevil/pastepop), the Win+V clip
 Download `searchpop_<version>_all.deb` from the [Releases](../../releases) page, then:
 
 ```bash
-sudo apt install ./searchpop_1.0.0_all.deb
+sudo apt install ./searchpop_1.0.1_all.deb
 ```
 
 Log out and back in. The shortcut is set up the first time you log in.
