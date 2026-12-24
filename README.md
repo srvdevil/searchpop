@@ -65,6 +65,15 @@ For the .deb: `searchpop-shortcut remove`, then `sudo apt remove searchpop`.
 
 `searchpop` opens [rofi](https://github.com/davatorium/rofi) with a custom script mode, `searchpop-mode`, written in Python. It lists installed apps (from their `.desktop` files), your recently used files and your home folders. Typed text that matches nothing is passed back to the script, which looks it up with `plocate`, evaluates it as safe arithmetic (numbers and operators only, never code), and offers a web search.
 
+## Part of the Linux Pop Suite
+
+Lightweight, privacy-first Linux productivity apps inspired by macOS and Windows:
+
+- **[SharePop](https://github.com/srvdevil/sharepop)** — Quick Share for Linux (Android ↔ Linux file, link & text sharing)
+- **[PreviewPop](https://github.com/srvdevil/previewpop)** — macOS Quick Look-style Spacebar file preview for Linux
+- **[PastePop](https://github.com/srvdevil/pastepop)** — `Win+V` clipboard history popup for Linux
+- **SearchPop** — Mac-style `Super+Space` quick search for Linux
+
 ## License
 
 MIT
