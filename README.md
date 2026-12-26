@@ -1,5 +1,8 @@
 # SearchPop
 
+[![Release](https://img.shields.io/github/v/release/srvdevil/searchpop?style=flat-square)](https://github.com/srvdevil/searchpop/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
+
 **Mac-style quick search for Linux.** Press <kbd>Super</kbd>+<kbd>Space</kbd>, start typing, and open apps, files and folders without touching the mouse.
 
 ![SearchPop](docs/screenshot.png)
@@ -73,6 +76,7 @@ Lightweight, privacy-first Linux productivity apps inspired by macOS and Windows
 - **[PreviewPop](https://github.com/srvdevil/previewpop)** — macOS Quick Look-style Spacebar file preview for Linux
 - **[PastePop](https://github.com/srvdevil/pastepop)** — `Win+V` clipboard history popup for Linux
 - **SearchPop** — Mac-style `Super+Space` quick search for Linux
+- **[CursorPop](https://github.com/srvdevil/cursorpop)** — macOS-style Shake Mouse Pointer to Locate for Linux (X11)
 
 ## License
 
